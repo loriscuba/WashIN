@@ -6,6 +6,24 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const nomeOp = p => `${p?.nome || ''} ${p?.cognome || ''}`.trim() || '—'
 const oggiIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 const fmtData = iso => iso ? new Date(iso + 'T12:00:00').toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: '2-digit' }) : ''
+// "ROSSI" / "d'angelo" -> "Rossi" / "D'Angelo"; i cognomi già scritti misti restano come sono
+const maiuscoleCognome = c => (c === c.toUpperCase() || c === c.toLowerCase())
+  ? c.toLowerCase().replace(/(^|[\s'’\-])(\p{L})/gu, (_, sep, l) => sep + l.toUpperCase())
+  : c
+// Nome della squadra dai cognomi dei componenti, in ordine alfabetico: "Bianchi - Rossi".
+// Due componenti con lo stesso cognome si distinguono con l'iniziale del nome.
+export function nomeDaCognomi(profili) {
+  const voci = profili.filter(Boolean).map(p => ({
+    cognome: maiuscoleCognome(String(p.cognome || p.nome || '').trim().replace(/\s+/g, ' ')),
+    nome: String(p.nome || '').trim(),
+  })).filter(v => v.cognome)
+  const conta = new Map()
+  for (const v of voci) conta.set(v.cognome.toLowerCase(), (conta.get(v.cognome.toLowerCase()) || 0) + 1)
+  return voci
+    .map(v => conta.get(v.cognome.toLowerCase()) > 1 && v.nome && v.nome !== v.cognome ? `${v.cognome} ${v.nome[0].toUpperCase()}.` : v.cognome)
+    .sort((a, b) => a.localeCompare(b, 'it', { sensitivity: 'base' }))
+    .join(' - ')
+}
 const COLORI = ['#0d9488', '#2563eb', '#7c3aed', '#db2777', '#ea580c', '#ca8a04', '#16a34a', '#475569']
 
 let _squadre = []      // con componenti e contratti
@@ -145,6 +163,10 @@ function renderDettaglio() {
     : _squadre.find(x => x.id === _sel)
   if (!s) { _sel = null; renderDettaglio(); return }
   const comp = new Set((s.squadre_operatori || []).map(o => o.operatore_id))
+  const profiloDi = id => _profili.find(p => p.id === id)
+  // Nome automatico: sempre per le squadre nuove; per le esistenti se il nome è vuoto
+  // o coincide già con i cognomi (un nome scritto a mano resta, finché non si spunta)
+  const auto = _sel === 'new' || !s.nome?.trim() || s.nome.trim() === nomeDaCognomi([...comp].map(profiloDi))
   // Un operatore sta in una sola squadra: chi è già in un'altra non si può spuntare
   const altrove = new Map()
   for (const x of _squadre) if (x.id !== s.id) for (const o of x.squadre_operatori || []) altrove.set(o.operatore_id, x.nome)
@@ -162,9 +184,13 @@ function renderDettaglio() {
   box.innerHTML = `
     <div class="card">
       <div style="display:grid;grid-template-columns:2fr auto 2fr;gap:12px;align-items:end;">
-        <label style="font-size:13px;font-weight:600;">Nome squadra
-          <input type="text" id="sq-nome" class="form-input" value="${esc(s.nome)}" placeholder="es. Squadra A" style="display:block;margin-top:4px;">
-        </label>
+        <div style="font-size:13px;font-weight:600;">
+          <label for="sq-nome">Nome squadra</label>
+          <input type="text" id="sq-nome" class="form-input" value="${esc(s.nome)}" placeholder="es. Squadra A"${auto ? ' readonly' : ''} style="display:block;margin-top:4px;">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:400;margin-top:4px;color:var(--gray-600);">
+            <input type="checkbox" id="sq-nome-auto"${auto ? ' checked' : ''}> Nome dai cognomi dei componenti
+          </label>
+        </div>
         <label style="font-size:13px;font-weight:600;">Colore
           <input type="color" id="sq-colore" value="${esc(s.colore)}" style="display:block;margin-top:4px;">
         </label>
@@ -220,6 +246,15 @@ function renderDettaglio() {
       </div>
     </div>
   `
+  const inNome = document.getElementById('sq-nome')
+  const cbAuto = document.getElementById('sq-nome-auto')
+  const aggiornaNome = () => {
+    if (!cbAuto.checked) return
+    inNome.value = nomeDaCognomi([...box.querySelectorAll('#sq-componenti [data-operatore]:checked')].map(el => profiloDi(el.dataset.operatore)))
+  }
+  cbAuto.addEventListener('change', () => { inNome.readOnly = cbAuto.checked; aggiornaNome(); if (!cbAuto.checked) inNome.focus() })
+  document.getElementById('sq-componenti').addEventListener('change', aggiornaNome)
+  aggiornaNome()
   document.getElementById('sq-cerca-op').addEventListener('input', e => {
     const q = e.target.value.trim().toLowerCase()
     box.querySelectorAll('#sq-componenti label[data-nome]').forEach(l => { l.style.display = !q || l.dataset.nome.includes(q) ? '' : 'none' })
@@ -281,7 +316,9 @@ function leggiForm() {
 }
 
 function valida({ squadra, righe }) {
-  if (!squadra.nome) return 'Dai un nome alla squadra'
+  if (!squadra.nome) return document.getElementById('sq-nome-auto')?.checked
+    ? 'Spunta almeno un componente (il nome si forma dai cognomi) o scrivi un nome a mano'
+    : 'Dai un nome alla squadra'
   for (const r of righe) {
     if (!r.contratto_id) return 'Scegli il contratto in ogni riga (o toglila)'
     if (!r.dal) return 'Ogni assegnazione deve avere la data "dal"'
