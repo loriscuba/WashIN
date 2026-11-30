@@ -210,6 +210,26 @@ async function renderSquadre(contrattoId) {
     : '<span style="color:var(--gray-500);font-size:12px;">Nessuna</span>'
 }
 
+// Giri in cui sta il contratto (v52), sola lettura: si gestiscono dalla sezione Giri
+async function renderGiri(contrattoId) {
+  const box = document.getElementById('contratto-giri')
+  if (!box) return
+  const vuoto = '<span style="color:var(--gray-500);font-size:12px;">Nessuno</span>'
+  if (!contrattoId) { box.innerHTML = vuoto; return }
+  const { data, error } = await supabase.from('giri_contratti')
+    .select('servizio_id, contratti_servizi(descrizione), giri(nome, attivo, squadre(nome, colore))')
+    .eq('contratto_id', contrattoId)
+  if (error) { box.innerHTML = '<span style="color:var(--gray-500);font-size:12px;">Giri non disponibili (migrazione v52)</span>'; return }
+  const righe = (data || []).filter(r => r.giri)
+  box.innerHTML = righe.length
+    ? righe.map(r => `<div style="display:flex;align-items:center;gap:6px;margin:2px 0;">
+        <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(r.giri.squadre?.colore || '#999')}"></span>
+        <strong>${esc(r.giri.nome)}</strong>
+        <span style="color:var(--gray-500);">${esc(r.giri.squadre?.nome || 'senza squadra')}${r.contratti_servizi?.descrizione ? ' · solo ' + esc(r.contratti_servizi.descrizione) : ''}${r.giri.attivo ? '' : ' · non attivo'}</span>
+      </div>`).join('')
+    : vuoto
+}
+
 function readOperatori() {
   return [...document.querySelectorAll('#contratto-operatori [data-operatore]:checked')].map(el => el.dataset.operatore)
 }
@@ -409,6 +429,7 @@ export async function openModalContratto(id = null, prefilledClienteId = null) {
       populateClientiSelect(clienteSelect),
       renderOperatori(id),
       renderSquadre(id),
+      renderGiri(id),
       loadAmministratori(),
     ])
 

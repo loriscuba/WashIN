@@ -1,5 +1,6 @@
 import supabase from '../supabase.js'
 import { showToast } from './clienti.js'
+import { getAssociazione, setAssociazione } from './associazione.js'
 
 async function loadAzienda() {
   const { data, error } = await supabase.from('azienda').select('*').limit(1).single()
@@ -44,7 +45,33 @@ function updateModalitaCards(modalita) {
   })
 }
 
+function updateAssocCards(v) {
+  document.querySelectorAll('.mode-card[data-assoc]').forEach(card => {
+    const on = card.dataset.assoc === v
+    card.style.border = on ? '2px solid #0d9488' : '2px solid var(--gray-200)'
+    card.style.background = on ? '#f0fdfa' : '#fafafa'
+    card.querySelector('p').style.color = on ? '#0d9488' : 'var(--gray-500)'
+  })
+}
+
 export function initImpostazioni() {
+  // A cosa è associato il contratto: giro, squadra, operatrice (o tutti, come finora)
+  const assocCards = document.querySelectorAll('.mode-card[data-assoc]')
+  if (assocCards.length) {
+    getAssociazione().then(updateAssocCards)
+    assocCards.forEach(card => card.addEventListener('click', async () => {
+      const val = card.dataset.assoc
+      try {
+        await setAssociazione(val)
+        updateAssocCards(val)
+        showToast(`Contratti associati a: ${card.querySelector('p').textContent.replace(/^\S+\s/, '')}`, 'success')
+      } catch (err) {
+        showToast('Errore salvataggio impostazione', 'error')
+        console.error(err)
+      }
+    }))
+  }
+
   const form = document.getElementById('azienda-form')
   if (!form) return
 

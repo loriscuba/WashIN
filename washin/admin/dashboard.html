@@ -162,6 +162,12 @@
       .toggle-switch input:checked + .toggle-slider { background:#0d9488; }
       .toggle-switch input:checked + .toggle-slider:before { transform:translateX(20px); }
       body[data-consuntivi="0"] .feat-consuntivi { display:none !important; }
+      /* Associazione contratti (impostazioni.associazione_contratti): nasconde i campi degli altri livelli */
+      body[data-assoc="giro"] .nascondi-giro,
+      body[data-assoc="squadra"] .nascondi-squadra,
+      body[data-assoc="operatrice"] .nascondi-operatrice { display:none !important; }
+      body:not([data-assoc="giro"]) .solo-giro { display:none !important; }
+      body:not([data-assoc="squadra"]) .solo-squadra { display:none !important; }
       .back-link {
         display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;
         color:var(--gray-500);text-decoration:none;margin-bottom:10px;
@@ -288,8 +294,8 @@
           <a href="#preventivi" data-target="preventivi" data-tooltip="Preventivi"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="12" x2="12" y1="18" y2="12"/><line x1="9" x2="15" y1="15" y2="15"/></svg><span class="nav-label">Preventivi</span></a>
           <a href="#fatture" data-target="fatture" data-tooltip="Fatture"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8H8"/><path d="M16 12H8"/><path d="M12 16H8"/></svg><span class="nav-label">Fatture</span></a>
           <a href="#presenze" data-target="presenze" data-tooltip="Presenze"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span class="nav-label">Presenze</span></a>
-          <a href="#agenda-squadre" data-target="agenda-squadre" data-tooltip="Agenda squadre"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/></svg><span class="nav-label">Agenda squadre</span></a>
-          <a href="#giri" data-target="giri" data-tooltip="Giri"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg><span class="nav-label">Giri</span></a>
+          <a href="#agenda-squadre" data-target="agenda-squadre" class="nascondi-operatrice" data-tooltip="Agenda squadre"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/></svg><span class="nav-label">Agenda squadre</span></a>
+          <a href="#giri" data-target="giri" class="nascondi-squadra nascondi-operatrice" data-tooltip="Giri"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg><span class="nav-label">Giri</span></a>
           <a href="#squadre" data-target="squadre" data-tooltip="Squadre"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span class="nav-label">Squadre</span></a>
           <a href="#fogli-ore" data-target="fogli-ore" data-tooltip="Fogli ore"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m9 15 2 2 4-4"/></svg><span class="nav-label">Fogli ore</span></a>
           <a href="#magazzino" data-target="magazzino" data-tooltip="Magazzino"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" x2="12" y1="22" y2="12"/></svg><span class="nav-label">Magazzino</span></a>
@@ -1439,6 +1445,28 @@
                 </div>
               </div>
             </div>
+            <div style="padding:12px 0;border-top:1px solid var(--gray-100);">
+              <p style="margin:0;font-weight:600;font-size:14px;color:var(--gray-800);">Il contratto è associato a</p>
+              <p style="margin:2px 0 0;font-size:12px;color:var(--gray-500);">Scegli come organizzi il lavoro: i campi degli altri livelli si nascondono nelle schede (i dati restano salvati) e agenda e fogli ore usano solo il livello scelto.</p>
+              <div style="margin-top:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;">
+                <div class="mode-card" data-assoc="tutti" style="cursor:pointer;padding:12px;border-radius:10px;border:2px solid var(--gray-200);background:#fafafa;">
+                  <p style="margin:0 0 2px;font-size:13px;font-weight:700;color:var(--gray-500);">🧩 Tutti i livelli</p>
+                  <p style="margin:0;font-size:11px;color:var(--gray-500);">Come finora: operatrici fisse, giri e squadre insieme</p>
+                </div>
+                <div class="mode-card" data-assoc="giro" style="cursor:pointer;padding:12px;border-radius:10px;border:2px solid var(--gray-200);background:#fafafa;">
+                  <p style="margin:0 0 2px;font-size:13px;font-weight:700;color:var(--gray-500);">🔁 Giro</p>
+                  <p style="margin:0;font-size:11px;color:var(--gray-500);">Il contratto sta in un giro della squadra; le squadre restano per le coperture temporanee</p>
+                </div>
+                <div class="mode-card" data-assoc="squadra" style="cursor:pointer;padding:12px;border-radius:10px;border:2px solid var(--gray-200);background:#fafafa;">
+                  <p style="margin:0 0 2px;font-size:13px;font-weight:700;color:var(--gray-500);">👷 Squadra</p>
+                  <p style="margin:0;font-size:11px;color:var(--gray-500);">Il contratto è assegnato a una squadra, senza giri</p>
+                </div>
+                <div class="mode-card" data-assoc="operatrice" style="cursor:pointer;padding:12px;border-radius:10px;border:2px solid var(--gray-200);background:#fafafa;">
+                  <p style="margin:0 0 2px;font-size:13px;font-weight:700;color:var(--gray-500);">🧹 Operatrice</p>
+                  <p style="margin:0;font-size:11px;color:var(--gray-500);">Il contratto ha le sue operatrici fisse, senza squadre né giri</p>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- Sezioni Admin -->
@@ -1904,16 +1932,20 @@
           <!-- Operativo -->
           <details class="contratto-sez" open>
             <summary class="scheda-section-title">Operativo</summary>
-            <div class="form-group"><label>Operatori assegnati</label>
+            <div class="form-group nascondi-giro nascondi-squadra"><label>Operatori assegnati</label>
               <div id="contratto-operatori" style="display:flex;gap:8px 16px;flex-wrap:wrap;padding:8px 10px;border:1.5px solid var(--gray-300);border-radius:8px;max-height:160px;overflow-y:auto;"></div>
             </div>
             <div class="form-group"><label>Operatrici stimate per intervento</label>
               <input name="operatrici_stimate" type="number" min="1" max="9" step="1" placeholder="es. 2" style="max-width:120px;">
               <p style="font-size:11px;color:var(--gray-500);margin:4px 0 0;">I minuti delle righe servizio sono a testa: 45' con 2 operatrici = 1h30 di lavoro. Se un giorno lo fa una sola, sul suo cartellino va 1h30.</p>
             </div>
-            <div class="form-group"><label>Squadre assegnate</label>
+            <div class="form-group nascondi-giro nascondi-operatrice"><label>Squadre assegnate</label>
               <div id="contratto-squadre" style="font-size:13px;"></div>
               <p style="font-size:11px;color:var(--gray-500);margin:4px 0 0;">Si assegnano dalla sezione Squadre (anche per un periodo).</p>
+            </div>
+            <div class="form-group nascondi-squadra nascondi-operatrice"><label>Giri</label>
+              <div id="contratto-giri" style="font-size:13px;"></div>
+              <p style="font-size:11px;color:var(--gray-500);margin:4px 0 0;">Si assegnano dalla sezione Giri.</p>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
               <div class="form-group"><label>Materiali a carico di</label>
@@ -3207,8 +3239,8 @@
           <button class="menu-sheet-btn" data-sheet-target="gestione-anagrafica"><span class="sheet-icon">👥</span><span>Dipendenti</span></button>
           <button class="menu-sheet-btn" data-sheet-target="preventivi"><span class="sheet-icon">📄</span><span>Preventivi</span></button>
           <button class="menu-sheet-btn" data-sheet-target="presenze"><span class="sheet-icon">🕐</span><span>Presenze</span></button>
-          <button class="menu-sheet-btn" data-sheet-target="agenda-squadre"><span class="sheet-icon">🗓️</span><span>Agenda sq.</span></button>
-          <button class="menu-sheet-btn" data-sheet-target="giri"><span class="sheet-icon">🔁</span><span>Giri</span></button>
+          <button class="menu-sheet-btn nascondi-operatrice" data-sheet-target="agenda-squadre"><span class="sheet-icon">🗓️</span><span>Agenda sq.</span></button>
+          <button class="menu-sheet-btn nascondi-squadra nascondi-operatrice" data-sheet-target="giri"><span class="sheet-icon">🔁</span><span>Giri</span></button>
           <button class="menu-sheet-btn" data-sheet-target="squadre"><span class="sheet-icon">👷</span><span>Squadre</span></button>
           <button class="menu-sheet-btn" data-sheet-target="fogli-ore"><span class="sheet-icon">🗒️</span><span>Fogli ore</span></button>
           <button class="menu-sheet-btn" data-sheet-target="magazzino"><span class="sheet-icon">📦</span><span>Magazzino</span></button>
@@ -3272,6 +3304,7 @@
       import { initSquadre } from '../js/admin/squadre.js'
       import { initAgendaSquadre } from '../js/admin/agenda_squadre.js'
       import { initGiri } from '../js/admin/giri.js'
+      import { getAssociazione } from '../js/admin/associazione.js'
 
       const sections = document.querySelectorAll('.section')
       const navLinks = document.querySelectorAll('.sidebar-nav a')
@@ -3408,6 +3441,7 @@
 
       window.addEventListener('DOMContentLoaded', async () => {
         await loadUserProfile()
+        getAssociazione() // nasconde subito i campi dei livelli non usati
         document.getElementById('admin-sidebar-avatar-input')?.addEventListener('change', handleAdminAvatarChange)
         document.getElementById('admin-profile-avatar-input')?.addEventListener('change', handleAdminAvatarChange)
         if (window.lucide) window.lucide.createIcons({ icons: window.lucide })
