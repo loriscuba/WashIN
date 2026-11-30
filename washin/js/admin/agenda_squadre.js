@@ -1,12 +1,13 @@
 // Agenda settimanale delle squadre: interventi (tabella interventi) assegnati alle squadre,
 // una riga per squadra, una colonna "In settimana" (interventi senza giorno fisso, v53) e una per giorno.
-// "Genera settimana" crea gli interventi SOLO dai GIRI (v52), nei giorni in cui passa il giro;
+// "Genera settimana" crea gli interventi SOLO dai GIRI (v52): per ogni contratto di un giro che passa
+// in settimana, tante volte quante dice la frequenza del contratto (1 o 2 a settimana…), tutti SENZA GIORNO;
 // un'assegnazione squadre_contratti con data "al" è una copertura temporanea di un'altra squadra.
 // Col + si aggiunge anche un lavoro straordinario, pure su contratti fuori dal giro della squadra.
 import supabase from '../supabase.js'
 import { showToast } from './clienti.js'
 import { serviziUnici } from './fogli_ore_righe.js'
-import { caricaGiri, giroGiorni } from './giri_calendario.js'
+import { caricaGiri, giroGiorni, volteRigaGiro } from './giri_calendario.js'
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 const GIORNI = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom']
@@ -27,6 +28,10 @@ let _interventi = []    // interventi della settimana con squadra
 let _giri = []          // giri attivi con contratti (vuoto se manca la v52)
 let _drag = null
 let _tutti = null       // contratti attivi (per gli straordinari), caricati al primo uso
+let _vista = 'elenco'   // 'elenco' (compatta, per 50+ interventi) o 'griglia' (squadre × giorni)
+let _filtro = ''        // ricerca per nome contratto nella vista elenco
+const _chiuse = new Set() // squadre compresse nella vista elenco
+try { _vista = localStorage.getItem('washin.agendaVista') === 'griglia' ? 'griglia' : 'elenco' } catch { /* niente storage */ }
 
 // ── Pianificazione dai giri ─────────────────────────────────────────────────
 const fmtMin = m => m == null ? '' : m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ' ' + String(m % 60).padStart(2, '0') + "'" : ''}` : `${m}'`
@@ -37,34 +42,44 @@ function etichettaServizio(s) {
   return [d, fmtMin(s.minuti_intervento), f].filter(Boolean).join(' · ')
 }
 
-// Squadra che fa il contratto in quel giorno: una copertura temporanea (assegnazione con
-// data "al") su un'altra squadra prevale sulla squadra del giro
-function squadraDelGiorno(g, contrattoId, iso) {
-  const cop = _assegn.find(a => a.contratto_id === contrattoId && a.al && a.squadra_id !== g.squadra_id && iso >= a.dal && iso <= a.al)
+// Squadra che fa il contratto nella settimana: una copertura temporanea (assegnazione con
+// data "al") di un'altra squadra in uno dei giorni del giro prevale sulla squadra del giro
+function squadraDellaSettimana(g, contrattoId) {
+  const giorni = giroGiorni(g, _lun).map(d => addDaysIso(_lun, d))
+  const cop = _assegn.find(a => a.contratto_id === contrattoId && a.al && a.squadra_id !== g.squadra_id &&
+    giorni.some(iso => iso >= a.dal && iso <= a.al))
   return _squadre.find(s => s.id === (cop ? cop.squadra_id : g.squadra_id))
 }
 
+// Interventi da creare dai giri: per ogni contratto di un giro che passa in settimana, tanti
+// interventi quante le volte a settimana del contratto (1, 2…), tutti "senza giorno" (v53).
+// Quelli già in agenda per lo stesso contratto/servizio (con o senza giorno) contano: rigenerare non duplica.
 function pianoGiri() {
   const nuovi = []
-  const fissi = _interventi.filter(iv => !iv.senza_giorno && iv.tipo_pulizia !== 'straordinaria')
-  const presi = new Set(fissi.map(iv => `${iv.contratto_id}|${iv.servizio_id || ''}|${iv.data_pianificata}`))
+  const conta = new Map() // "contratto|servizio" e "contratto|*" → interventi ordinari già in settimana
+  const piu = k => conta.set(k, (conta.get(k) || 0) + 1)
+  for (const iv of _interventi) {
+    if (iv.tipo_pulizia === 'straordinaria' || iv.stato === 'annullato') continue
+    piu(`${iv.contratto_id}|${iv.servizio_id || ''}`)
+    piu(`${iv.contratto_id}|*`)
+  }
   for (const g of _giri) {
-    if (!g.attivo || !g.squadra_id) continue
-    for (const d of giroGiorni(g, _lun)) {
-      const iso = addDaysIso(_lun, d)
-      for (const r of g.giri_contratti || []) {
-        const k0 = r.contratti
-        if (!k0 || (k0.stato && k0.stato !== 'attivo')) continue
-        const servizi = serviziUnici(k0.contratti_servizi)
-        const servizio = r.servizio_id || (servizi.length === 1 ? servizi[0].id : null)
-        const chiave = `${k0.id}|${servizio || ''}|${iso}`
-        if (presi.has(chiave) || (!servizio && fissi.some(iv => iv.contratto_id === k0.id && iv.data_pianificata === iso))) continue
-        const sq = squadraDelGiorno(g, k0.id, iso)
-        if (!sq) continue
-        presi.add(chiave)
+    if (!g.attivo || !g.squadra_id || !giroGiorni(g, _lun).length) continue
+    for (const r of g.giri_contratti || []) {
+      const k0 = r.contratti
+      if (!k0 || (k0.stato && k0.stato !== 'attivo')) continue
+      const servizi = serviziUnici(k0.contratti_servizi)
+      const servizio = r.servizio_id || (servizi.length === 1 ? servizi[0].id : null)
+      const volte = volteRigaGiro(r.servizio_id ? k0.contratti_servizi : servizi, servizio, g, _lun)
+      const chiave = servizio ? `${k0.id}|${servizio}` : `${k0.id}|*`
+      const sq = squadraDellaSettimana(g, k0.id)
+      if (!sq) continue
+      for (let i = conta.get(chiave) || 0; i < volte; i++) {
+        piu(`${k0.id}|${servizio || ''}`)
+        piu(`${k0.id}|*`)
         nuovi.push({
           contratto_id: k0.id, servizio_id: servizio, squadra_id: sq.id, giro_id: g.id,
-          data_pianificata: iso, stato: 'pianificato', tipo_pulizia: 'ordinaria',
+          data_pianificata: _lun, senza_giorno: true, stato: 'pianificato', tipo_pulizia: 'ordinaria',
           operatore_id: sq.componenti[0]?.id || null, operatore2_id: sq.componenti[1]?.id || null,
         })
       }
@@ -93,7 +108,7 @@ async function carica() {
       .select('id, squadra_id, contratto_id, dal, al, contratti(id, numero_contratto, stato, clienti(nome_breve, ragione_sociale), contratti_servizi(id, ordine, descrizione, minuti_intervento, interventi_numero, interventi_periodo))')
       .lte('dal', dom).or(`al.is.null,al.gte.${_lun}`),
     supabase.from('interventi')
-      .select(`id, data_pianificata, senza_giorno, tipo_pulizia, stato, contratto_id, servizio_id, squadra_id, ${giri ? 'giro_id, ' : ''}contratti!contratto_id(numero_contratto, clienti(nome_breve, ragione_sociale)), contratti_servizi(descrizione, minuti_intervento)`)
+      .select(`id, data_pianificata, senza_giorno, tipo_pulizia, stato, contratto_id, servizio_id, squadra_id, ${giri ? 'giro_id, ' : ''}contratti!contratto_id(numero_contratto, clienti(nome_breve, ragione_sociale)), contratti_servizi(descrizione, minuti_intervento, interventi_numero, interventi_periodo)`)
       .gte('data_pianificata', _lun).lte('data_pianificata', dom).not('squadra_id', 'is', null),
   ])
   const err = sq.error || as.error || iv.error
@@ -118,25 +133,94 @@ const nomeContratto = k => k?.clienti?.nome_breve || k?.clienti?.ragione_sociale
 function cardHtml(iv, colore) {
   const fatto = ['completato', 'approvato'].includes(iv.stato)
   const serv = iv.contratti_servizi?.descrizione
+  const giro = iv.giro_id ? _giri.find(g => g.id === iv.giro_id)?.nome || 'giro' : ''
+  const titolo = [nomeContratto(iv.contratti), serv, giro && '↻ ' + giro, fatto ? 'fatto' : iv.stato === 'in_corso' ? 'in corso' : ''].filter(Boolean).join(' · ')
   return `
-    <div class="ag-card" draggable="${fatto ? 'false' : 'true'}" data-iv="${iv.id}" style="border-left:4px solid ${esc(colore)};${fatto ? 'opacity:.6;' : ''}${iv.stato === 'annullato' ? 'text-decoration:line-through;opacity:.5;' : ''}">
-      <div style="display:flex;justify-content:space-between;gap:4px;">
-        <strong>${esc(nomeContratto(iv.contratti))}</strong>
-        ${fatto || iv.stato === 'in_corso' ? '' : `<button type="button" class="ag-x" data-azione="togli" title="Togli dall'agenda">×</button>`}
-      </div>
-      ${iv.tipo_pulizia === 'straordinaria' ? '<div style="color:#c2410c;font-weight:600;">Straordinario</div>' : ''}
-      ${serv ? `<div style="color:var(--gray-500);">${esc(serv[0].toUpperCase() + serv.slice(1))}</div>` : ''}
-      ${iv.giro_id ? `<div style="color:var(--gray-400);font-size:10.5px;">↻ ${esc(_giri.find(g => g.id === iv.giro_id)?.nome || 'giro')}</div>` : ''}
-      ${fatto ? '<div style="color:#16a34a;">✓ fatto</div>' : iv.stato === 'in_corso' ? '<div style="color:#2563eb;">in corso</div>' : ''}
+    <div class="ag-card" draggable="${fatto ? 'false' : 'true'}" data-iv="${iv.id}" title="${esc(titolo)}" style="border-left:3px solid ${esc(colore)};${fatto ? 'opacity:.6;' : ''}${iv.stato === 'annullato' ? 'text-decoration:line-through;opacity:.5;' : ''}">
+      <span class="ag-nome">${fatto ? '✓ ' : ''}${iv.tipo_pulizia === 'straordinaria' ? '<b style="color:#c2410c;">S</b> ' : ''}${esc(nomeContratto(iv.contratti))}</span>
+      ${fatto || iv.stato === 'in_corso' ? '' : `<button type="button" class="ag-x" data-azione="togli" title="Togli dall'agenda">×</button>`}
     </div>`
 }
 
+const interventiDi = sq => _interventi.filter(iv => iv.squadra_id === sq.id)
+const giornoDi = iv => iv.senza_giorno ? 'S' : Math.round((new Date(iv.data_pianificata + 'T12:00:00') - new Date(_lun + 'T12:00:00')) / 86400000)
+
 function render() {
   const box = document.getElementById('ag-griglia')
+  document.querySelectorAll('#agenda-squadre [data-vista]').forEach(b => b.classList.toggle('btn-primary', b.dataset.vista === _vista))
+  document.querySelectorAll('#agenda-squadre [data-vista]').forEach(b => b.classList.toggle('btn-secondary', b.dataset.vista !== _vista))
+  const cerca = document.getElementById('ag-cerca')
+  if (cerca) cerca.style.display = _vista === 'elenco' ? '' : 'none'
   if (!_squadre.length) {
     box.innerHTML = '<p style="color:var(--gray-500);font-size:13px;">Nessuna squadra attiva. Creale dalla sezione Squadre.</p>'
     return
   }
+  if (_vista === 'elenco') renderElenco(box)
+  else renderGriglia(box)
+}
+
+// Vista elenco: un blocco comprimibile per squadra con contatori, una riga sottile per intervento
+// e il giorno scelto da un menu (di base "senza giorno"). Regge bene 50+ interventi a settimana.
+function renderElenco(box) {
+  const f = _filtro.trim().toLowerCase()
+  const blocchi = _squadre.map(sq => {
+    const tutti = interventiDi(sq)
+    const items = tutti.filter(iv => !f || nomeContratto(iv.contratti).toLowerCase().includes(f))
+      .sort((a, b) => nomeContratto(a.contratti).localeCompare(nomeContratto(b.contratti), 'it', { numeric: true }) ||
+        String(a.servizio_id || '').localeCompare(String(b.servizio_id || '')) || String(giornoDi(a)).localeCompare(String(giornoDi(b))))
+    if (f && !items.length) return ''
+    const perGiorno = new Map()
+    for (const iv of tutti) perGiorno.set(giornoDi(iv), (perGiorno.get(giornoDi(iv)) || 0) + 1)
+    const fatti = tutti.filter(iv => ['completato', 'approvato'].includes(iv.stato)).length
+    const riepilogo = [
+      perGiorno.get('S') ? `<span class="ag-pill ag-pill-s">${perGiorno.get('S')} senza giorno</span>` : '',
+      ...GIORNI.map((g, d) => perGiorno.get(d) ? `<span class="ag-pill">${g} ${perGiorno.get(d)}</span>` : ''),
+      fatti ? `<span class="ag-pill" style="color:#16a34a;">✓ ${fatti} fatti</span>` : '',
+    ].join('')
+    // stesso contratto più volte in settimana: "1/2", "2/2"
+    const tot = new Map(), pos = new Map()
+    for (const iv of items) { const k = `${iv.contratto_id}|${iv.servizio_id || ''}`; tot.set(k, (tot.get(k) || 0) + 1) }
+    const righe = items.map(iv => {
+      const k = `${iv.contratto_id}|${iv.servizio_id || ''}`
+      pos.set(k, (pos.get(k) || 0) + 1)
+      const fatto = ['completato', 'approvato'].includes(iv.stato)
+      const bloccato = fatto || iv.stato === 'in_corso'
+      const cs = iv.contratti_servizi
+      const serv = cs?.descrizione ? cs.descrizione[0].toUpperCase() + cs.descrizione.slice(1) : ''
+      const freq = cs?.interventi_numero != null && cs?.interventi_periodo ? `${String(cs.interventi_numero).replace('.', ',')} v/${PER[cs.interventi_periodo] || cs.interventi_periodo}` : ''
+      const gd = giornoDi(iv)
+      const giorno = bloccato
+        ? `<span style="color:${fatto ? '#16a34a' : '#2563eb'};">${fatto ? '✓ fatto' : 'in corso'}${gd === 'S' ? '' : ' · ' + GIORNI[gd]}</span>`
+        : `<select class="ag-giorno" data-azione="giorno" title="Giorno">
+            <option value="S"${gd === 'S' ? ' selected' : ''}>senza giorno</option>
+            ${GIORNI.slice(0, 6).map((g, d) => `<option value="${d}"${gd === d ? ' selected' : ''}>${g} ${new Date(addDaysIso(_lun, d) + 'T12:00:00').getDate()}</option>`).join('')}
+          </select>`
+      return `<tr class="ag-riga" data-iv="${iv.id}"${iv.stato === 'annullato' ? ' style="text-decoration:line-through;opacity:.5;"' : fatto ? ' style="opacity:.65;"' : ''}>
+        <td class="ag-c-nome">${esc(nomeContratto(iv.contratti))}${iv.tipo_pulizia === 'straordinaria' ? ' <span class="ag-tag">straord.</span>' : ''}</td>
+        <td class="ag-c-serv">${esc([serv, fmtMin(cs?.minuti_intervento), freq].filter(Boolean).join(' · '))}</td>
+        <td class="ag-c-n">${tot.get(k) > 1 ? `${pos.get(k)}/${tot.get(k)}` : ''}</td>
+        <td class="ag-c-g">${giorno}</td>
+        <td class="ag-c-x">${bloccato ? '' : `<button type="button" class="ag-x" data-azione="togli" title="Togli dall'agenda">×</button>`}</td>
+      </tr>`
+    }).join('')
+    const aperta = !!f || !_chiuse.has(sq.id)
+    return `<details class="ag-blocco" data-squadra="${sq.id}"${aperta ? ' open' : ''}>
+      <summary>
+        <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(sq.colore)};"></span>
+        <strong>${esc(sq.nome)}</strong>
+        <span class="ag-conta">${tutti.length} interventi</span>
+        <span class="ag-comp">${esc(sq.componenti.map(c => c.nome).join(', ') || 'nessun componente')}</span>
+        <span style="margin-left:auto;display:flex;gap:4px;flex-wrap:wrap;">${riepilogo}</span>
+      </summary>
+      ${items.length ? `<table class="ag-elenco"><tbody>${righe}</tbody></table>` : '<p style="font-size:12px;color:var(--gray-500);margin:6px 10px;">Nessun intervento in settimana.</p>'}
+      <button type="button" class="ag-add ag-add-el" data-azione="aggiungi" data-squadra="${sq.id}" data-giorno="S">+ Aggiungi intervento</button>
+    </details>`
+  }).join('')
+  box.innerHTML = (blocchi.trim() || '<p style="color:var(--gray-500);font-size:13px;">Nessun intervento trovato.</p>') +
+    '<p style="font-size:12px;color:var(--gray-500);margin-top:8px;">Gli interventi nascono senza giorno: la squadra li fa in un giorno qualsiasi della settimana. Se serve, scegli il giorno dal menu della riga. Clicca il nome per aprire la scheda completa.</p>'
+}
+
+function renderGriglia(box) {
   const oggi = isoDate(new Date())
   const head = '<th style="text-align:center;">In settimana<br><small>senza giorno</small></th>' + GIORNI.map((g, d) => {
     const iso = addDaysIso(_lun, d)
@@ -157,7 +241,7 @@ function render() {
       <td class="ag-sq">
         <div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(sq.colore)};margin-right:4px;"></span><strong>${esc(sq.nome)}</strong></div>
         <div style="font-size:11px;color:var(--gray-500);">${esc(sq.componenti.map(c => c.nome).join(', ') || 'nessun componente')}</div>
-        <div style="font-size:11px;color:var(--gray-500);">${contr.length} contratt${contr.length === 1 ? 'o' : 'i'} nei giri della settimana</div>
+        <div style="font-size:11px;color:var(--gray-500);">${interventiDi(sq).length} interventi · ${contr.length} contratt${contr.length === 1 ? 'o' : 'i'} nei giri</div>
         ${giriSq.length ? `<div style="font-size:11px;color:var(--gray-500);">↻ ${esc(giriSq.map(g => g.nome).join(', '))}</div>` : ''}
       </td>${celle}</tr>`
   }).join('')
@@ -302,7 +386,27 @@ export function initAgendaSquadre({ apriIntervento } = {}) {
       #agenda-squadre .ag-dom { background:var(--gray-50, #f9fafb); }
       #agenda-squadre .ag-sett { background:#f0fdfa; }
       #agenda-squadre .ag-cella.over { background:#ccfbf1; }
-      #agenda-squadre .ag-card { background:#fff; border:1px solid var(--gray-200); border-radius:6px; padding:4px 6px; margin-bottom:4px; font-size:11.5px; cursor:pointer; line-height:1.3; }
+      #agenda-squadre .ag-card { background:#fff; border:1px solid var(--gray-200); border-radius:4px; padding:2px 4px 2px 6px; margin-bottom:2px; font-size:11px; cursor:pointer; line-height:1.25; display:flex; justify-content:space-between; align-items:center; gap:2px; }
+      #agenda-squadre .ag-card .ag-nome { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      #agenda-squadre .ag-blocco { border:1px solid var(--gray-200); border-radius:8px; margin-bottom:8px; background:#fff; }
+      #agenda-squadre .ag-blocco > summary { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 10px; cursor:pointer; font-size:13px; background:var(--gray-50, #f9fafb); border-radius:8px; }
+      #agenda-squadre .ag-blocco[open] > summary { border-bottom:1px solid var(--gray-200); border-radius:8px 8px 0 0; }
+      #agenda-squadre .ag-conta { background:#0d9488; color:#fff; border-radius:10px; padding:0 8px; font-size:11.5px; font-weight:600; }
+      #agenda-squadre .ag-comp { font-size:11.5px; color:var(--gray-500); }
+      #agenda-squadre .ag-pill { font-size:11px; border:1px solid var(--gray-200); border-radius:10px; padding:0 6px; color:var(--gray-600, #4b5563); background:#fff; }
+      #agenda-squadre .ag-pill-s { background:#f0fdfa; border-color:#99f6e4; color:#0f766e; }
+      #agenda-squadre .ag-elenco { width:100%; border-collapse:collapse; font-size:12px; }
+      #agenda-squadre .ag-elenco td { padding:3px 8px; border-bottom:1px solid var(--gray-100, #f3f4f6); vertical-align:middle; }
+      #agenda-squadre .ag-riga { cursor:pointer; }
+      #agenda-squadre .ag-riga:hover { background:#f0fdfa; }
+      #agenda-squadre .ag-c-nome { font-weight:600; white-space:nowrap; }
+      #agenda-squadre .ag-c-serv { color:var(--gray-500); width:100%; }
+      #agenda-squadre .ag-c-n { color:var(--gray-500); white-space:nowrap; font-size:11px; }
+      #agenda-squadre .ag-c-g, #agenda-squadre .ag-c-x { white-space:nowrap; text-align:right; }
+      #agenda-squadre .ag-giorno { font-size:11.5px; padding:1px 4px; border:1px solid var(--gray-200); border-radius:4px; background:#fff; width:auto; }
+      #agenda-squadre .ag-tag { font-size:10.5px; color:#c2410c; font-weight:600; }
+      #agenda-squadre .ag-add-el { width:auto !important; display:inline-block; margin:6px 10px 8px; padding:2px 10px; font-size:12px; }
+      @media (max-width: 640px) { #agenda-squadre .ag-c-serv { display:none; } }
       #agenda-squadre .ag-card[draggable=true] { cursor:grab; }
       #agenda-squadre .ag-x { border:none; background:none; color:var(--gray-400); cursor:pointer; font-size:14px; line-height:1; padding:0 2px; width:auto; }
       #agenda-squadre .ag-x:hover { color:#b91c1c; }
@@ -327,8 +431,12 @@ export function initAgendaSquadre({ apriIntervento } = {}) {
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
         <button class="btn btn-primary btn-sm" id="ag-genera">Genera settimana dai giri</button>
         <button class="btn btn-secondary btn-sm" id="ag-svuota">Togli i pianificati della settimana</button>
+        <span style="flex:1;"></span>
+        <input type="search" id="ag-cerca" class="form-input" placeholder="Cerca contratto…" style="max-width:200px;font-size:12px;padding:4px 8px;">
+        <button class="btn btn-sm" data-vista="elenco" title="Elenco compatto per squadra">Elenco</button>
+        <button class="btn btn-sm" data-vista="griglia" title="Squadre × giorni">Griglia</button>
       </div>
-      <p style="font-size:12px;color:var(--gray-500);margin:0 0 10px;">"Genera settimana" crea l'agenda della settimana <strong>solo dai giri</strong> (sezione Giri): per ogni giro che passa nella settimana, gli interventi dei suoi contratti nei giorni del giro, con la squadra del giro (o quella che la copre temporaneamente). Contratti fuori giro, servizi a richiesta e lavori straordinari si aggiungono a mano con il +.</p>
+      <p style="font-size:12px;color:var(--gray-500);margin:0 0 10px;">"Genera settimana" crea l'agenda della settimana <strong>solo dai giri</strong> (sezione Giri): per ogni giro che passa nella settimana, un intervento per contratto (o due, se il contratto prevede 2 volte a settimana), tutti <strong>senza giorno</strong>, con la squadra del giro (o quella che la copre temporaneamente). Rigenerare non duplica quelli già in agenda. Contratti fuori giro, servizi a richiesta e lavori straordinari si aggiungono a mano con il +.</p>
       <div id="ag-griglia"></div>
     </div>`
   _lun = lunediDi(new Date())
@@ -341,12 +449,19 @@ export function initAgendaSquadre({ apriIntervento } = {}) {
   })
   document.getElementById('ag-genera').addEventListener('click', e => generaSettimana(e.currentTarget))
   document.getElementById('ag-svuota').addEventListener('click', e => svuota(e.currentTarget))
+  sec.querySelectorAll('[data-vista]').forEach(b => b.addEventListener('click', () => {
+    _vista = b.dataset.vista
+    try { localStorage.setItem('washin.agendaVista', _vista) } catch { /* niente storage */ }
+    render()
+  }))
+  document.getElementById('ag-cerca').addEventListener('input', e => { _filtro = e.target.value; render() })
 
   const griglia = document.getElementById('ag-griglia')
   griglia.addEventListener('click', async e => {
     const az = e.target.closest('[data-azione]')?.dataset.azione
-    if (az === 'aggiungi') { aggiungi(e.target.closest('td')); return }
-    const card = e.target.closest('.ag-card')
+    if (az === 'aggiungi') { aggiungi(e.target.closest('[data-squadra]')); return }
+    if (e.target.closest('select, summary')) return
+    const card = e.target.closest('[data-iv]')
     if (!card) return
     if (az === 'togli') {
       const { error } = await supabase.from('interventi').delete().eq('id', card.dataset.iv)
@@ -356,6 +471,18 @@ export function initAgendaSquadre({ apriIntervento } = {}) {
     }
     if (apriIntervento) apriIntervento(card.dataset.iv)
   })
+  // vista elenco: giorno scelto dal menu della riga; blocchi compressi ricordati tra un caricamento e l'altro
+  griglia.addEventListener('change', e => {
+    const sel = e.target.closest('select[data-azione="giorno"]')
+    if (!sel) return
+    const iv = _interventi.find(x => x.id === sel.closest('[data-iv]').dataset.iv)
+    if (iv) sposta(iv.id, iv.squadra_id, sel.value === 'S' ? 'S' : Number(sel.value))
+  })
+  griglia.addEventListener('toggle', e => {
+    const d = e.target.closest?.('details.ag-blocco')
+    if (!d || _filtro) return
+    if (d.open) _chiuse.delete(d.dataset.squadra); else _chiuse.add(d.dataset.squadra)
+  }, true)
   griglia.addEventListener('dragstart', e => {
     const card = e.target.closest('.ag-card')
     if (!card) return
