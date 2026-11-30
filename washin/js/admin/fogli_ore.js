@@ -28,6 +28,7 @@ const nomeOp = p => `${p?.nome || ''} ${p?.cognome || ''}`.trim() || '—'
 
 let _letture = [] // pagine lette in attesa di conferma
 let _contrattiAttivi = null
+let _vistaGenerati = 'attivi'   // 'attivi' | 'annullati' nell'elenco dei fogli generati
 
 // ── HTML della sezione ──────────────────────────────────────────────────────
 function render() {
@@ -75,7 +76,13 @@ function render() {
         </div>
       </div>
       <div class="card" style="margin-top:16px;">
-        <h3 style="margin:0 0 8px;font-size:15px;">Fogli già generati per questa settimana</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <h3 style="margin:0;font-size:15px;">Fogli già generati per questa settimana</h3>
+          <div id="fo-gen-filtro" style="display:flex;gap:4px;">
+            <button class="btn btn-sm btn-primary" data-vista="attivi">Attivi</button>
+            <button class="btn btn-sm btn-secondary" data-vista="annullati">Annullati</button>
+          </div>
+        </div>
         <div class="table-container"><table class="washin-table">
           <thead><tr><th>Foglio</th><th>Operatrice / squadra</th><th>Righe</th><th>Stato</th><th></th></tr></thead>
           <tbody id="fo-generati"></tbody>
@@ -130,6 +137,12 @@ function render() {
   document.getElementById('fo-genera').addEventListener('click', generaFogli)
   document.getElementById('fo-modo').addEventListener('change', caricaStampa)
   document.getElementById('fo-generati').addEventListener('click', onGeneratiClick)
+  document.getElementById('fo-gen-filtro').addEventListener('click', e => {
+    const b = e.target.closest('button[data-vista]')
+    if (!b || b.dataset.vista === _vistaGenerati) return
+    _vistaGenerati = b.dataset.vista
+    caricaGenerati()
+  })
   document.getElementById('fo-file').addEventListener('change', onFile)
   document.getElementById('fo-letture').addEventListener('click', onLettureClick)
   document.getElementById('fo-letture').addEventListener('change', onLettureChange)
@@ -292,8 +305,18 @@ async function caricaGenerati() {
     .select('id, numero, pagina, pagine, stato, operatore_id, profili(nome, cognome), fogli_ore_righe(riga)' + await SQ())
     .eq('settimana_inizio', lun).order('numero')
   if (error) { tb.innerHTML = `<tr><td colspan="5" style="color:#b91c1c;">${esc(error.message)}</td></tr>`; return }
-  tb.innerHTML = (data || []).length ? data.map(f => `
-    <tr style="${f.stato === 'annullato' ? 'opacity:.5;' : ''}">
+  // gli annullati stanno in una vista a parte, così l'elenco principale mostra solo i fogli validi
+  const annullati = (data || []).filter(f => f.stato === 'annullato')
+  const attivi = (data || []).filter(f => f.stato !== 'annullato')
+  document.querySelectorAll('#fo-gen-filtro button').forEach(b => {
+    const n = b.dataset.vista === 'annullati' ? annullati.length : attivi.length
+    b.textContent = `${b.dataset.vista === 'annullati' ? 'Annullati' : 'Attivi'} (${n})`
+    b.className = `btn btn-sm ${b.dataset.vista === _vistaGenerati ? 'btn-primary' : 'btn-secondary'}`
+  })
+  const lista = _vistaGenerati === 'annullati' ? annullati : attivi
+  const vuoto = _vistaGenerati === 'annullati' ? 'Nessun foglio annullato per questa settimana.' : 'Nessun foglio attivo per questa settimana.'
+  tb.innerHTML = lista.length ? lista.map(f => `
+    <tr>
       <td style="font-family:monospace;">${codiceFoglio(f.numero)}${f.pagine > 1 ? ` <small>(${f.pagina}/${f.pagine})</small>` : ''}</td>
       <td>${esc(nomeFoglio(f))}</td>
       <td>${(f.fogli_ore_righe || []).length}</td>
@@ -302,7 +325,7 @@ async function caricaGenerati() {
         ${f.stato !== 'annullato' ? `<button class="btn btn-sm btn-secondary" data-action="ristampa" data-id="${f.id}">Ristampa</button>` : ''}
         ${f.stato === 'stampato' ? `<button class="btn btn-sm btn-secondary" data-action="annulla" data-id="${f.id}">Annulla</button>` : ''}
       </td>
-    </tr>`).join('') : '<tr><td colspan="5" style="color:var(--gray-500);">Nessun foglio per questa settimana.</td></tr>'
+    </tr>`).join('') : `<tr><td colspan="5" style="color:var(--gray-500);">${vuoto}</td></tr>`
 }
 
 async function paginePerFogli(ids) {
