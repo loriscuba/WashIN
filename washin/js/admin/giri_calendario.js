@@ -81,3 +81,50 @@ export function passaggiSettimana(giri, coperture, lun) {
   }
   return [...out.values()]
 }
+
+// ── Quante volte un contratto va fatto in una settimana ─────────────────────
+// Il giro dice in quali settimane la squadra passa; la frequenza del servizio sul contratto
+// (contratti_servizi.interventi_numero / interventi_periodo) dice quanti interventi servono
+// in quella settimana. Gli interventi nascono "senza giorno": il giorno lo sceglie la squadra.
+const settIso = iso => { // numero di settimana ISO 8601
+  const d = new Date(iso + 'T12:00:00')
+  d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7))
+  const g4 = new Date(d.getFullYear(), 0, 4, 12)
+  return 1 + Math.round(((d - g4) / 86400000 - 3 + ((g4.getDay() + 6) % 7)) / 7)
+}
+// n volte ogni "fette" settimane: passa nella settimana idx (da 1) se cade sul passo giusto
+const suPasso = (idx, n, fette) => {
+  const passo = Math.max(1, Math.floor(fette / n))
+  return (idx - 1) % passo === 0 && Math.floor((idx - 1) / passo) < Math.ceil(n)
+}
+
+export function volteServizio(s, g, lun) {
+  const n = Number(s?.interventi_numero)
+  if (!s || !s.interventi_periodo || !(n > 0)) return 1 // frequenza non indicata: una volta
+  const giroOgniSettimana = g.cadenza !== 'mese' && (Number(g.ogni_settimane) || 1) === 1
+  switch (s.interventi_periodo) {
+    case 'settimana':
+      if (n >= 1) return Math.round(n)
+      return giroOgniSettimana ? ((settIso(lun) - 1) % Math.round(1 / n) === 0 ? 1 : 0) : 1 // es. 0,5 = settimane alterne
+    case 'giorno':
+      return giroGiorni(g, lun).length * Math.max(1, Math.round(n))
+    case 'mese': {
+      if (!giroOgniSettimana) return 1 // il giro è già mensile / a settimane alterne
+      if (n >= 4) return Math.max(1, Math.round(n * 12 / 52))
+      const gio = addDaysIso(lun, 3) // la settimana appartiene al mese del suo giovedì
+      return suPasso(Math.ceil(Number(gio.slice(8)) / 7), n, 4) ? 1 : 0
+    }
+    case 'anno':
+      if (!giroOgniSettimana) return 1
+      if (n >= 52) return Math.max(1, Math.round(n / 52))
+      return suPasso(settIso(lun), n, 52) ? 1 : 0
+    default: return 1
+  }
+}
+
+// Riga di giro (giri_contratti): servizio scelto, oppure il più frequente se il giro prende il contratto intero
+export function volteRigaGiro(servizi, servizioId, g, lun) {
+  const lista = servizioId ? (servizi || []).filter(s => s.id === servizioId) : (servizi || [])
+  if (!lista.length) return 1
+  return Math.max(...lista.map(s => volteServizio(s, g, lun)))
+}
