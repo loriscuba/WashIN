@@ -1,4 +1,4 @@
-import supabase, { getUserProfile } from './supabase.js'
+import supabase, { getUserProfile, segnaAttivita } from './supabase.js'
 
 const form = document.getElementById('login-form')
 const emailInput = document.getElementById('email')
@@ -46,6 +46,7 @@ async function handleLogin(event) {
     return
   }
 
+  segnaAttivita()
   redirectToDashboard(data.user.id)
 }
 
@@ -68,6 +69,10 @@ if (form) {
     // Controlla se nell'hash c'è un token di recovery (da link email Supabase)
     const hash = window.location.hash
     const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash)
+    if (new URLSearchParams(window.location.search).get('scaduta')) {
+      errorMsg.textContent = 'Sessione scaduta per inattività: accedi di nuovo.'
+      errorMsg.classList.add('visible')
+    }
     if (params.get('type') === 'recovery' && params.get('access_token')) {
       showNewPasswordPanel()
     } else {
