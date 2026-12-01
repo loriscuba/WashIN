@@ -127,7 +127,7 @@ function renderLista() {
         <div style="font-weight:600;font-size:14px;"><span class="sq-dot" style="background:${esc(s.colore)}"></span>${esc(s.nome)}
           ${s.attiva ? '' : '<span class="badge" style="margin-left:6px;">non attiva</span>'}</div>
         <div style="font-size:12px;color:var(--gray-500);margin-top:4px;">${comp.length ? esc(comp.join(', ')) : 'Nessun componente'}</div>
-        <div style="font-size:12px;color:var(--gray-500);margin-top:2px;">${attivi} contratt${attivi === 1 ? 'o' : 'i'} in corso</div>
+        <div class="nascondi-operatrice" style="font-size:12px;color:var(--gray-500);margin-top:2px;">${attivi} contratt${attivi === 1 ? 'o' : 'i'} in corso</div>
       </div>`
   }).join('')
 }
@@ -216,8 +216,10 @@ function renderDettaglio() {
           </label>`).join('') || '<span style="font-size:12px;color:var(--gray-500);">Nessun operatore attivo</span>'}
       </div>
 
-      <h3 style="font-size:14px;margin:18px 0 6px;">Contratti assegnati</h3>
-      <p style="font-size:12px;color:var(--gray-500);margin:0 0 8px;">Nel periodo indicato la squadra sostituisce gli operatori fissi del contratto (sui fogli ore il contratto passa alla squadra). Lascia vuota la data "al" se l'assegnazione non ha scadenza; per una copertura temporanea (es. ferie) metti le due date.</p>
+      <div class="nascondi-operatrice">
+      <h3 style="font-size:14px;margin:18px 0 6px;"><span class="nascondi-giro">Contratti assegnati</span><span class="solo-giro">Coperture temporanee</span></h3>
+      <p class="nascondi-giro" style="font-size:12px;color:var(--gray-500);margin:0 0 8px;">Nel periodo indicato la squadra sostituisce gli operatori fissi del contratto (sui fogli ore il contratto passa alla squadra). Lascia vuota la data "al" se l'assegnazione non ha scadenza; per una copertura temporanea (es. ferie) metti le due date.</p>
+      <p class="solo-giro" style="font-size:12px;color:var(--gray-500);margin:0 0 8px;">I contratti si assegnano alla squadra con i Giri. Qui metti solo le coperture temporanee (es. ferie), con le due date: in quei giorni la squadra fa il contratto al posto di quella del giro.</p>
       <input type="search" id="sq-cerca-contr" class="form-input" placeholder="Cerca contratto (nome, numero, indirizzo)…" style="max-width:320px;margin-bottom:8px;">
       <div id="sq-lista-contratti" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:4px 12px;max-height:220px;overflow-y:auto;padding:8px 10px;border:1.5px solid var(--gray-300);border-radius:8px;">
         ${contrattiLista.map(k => `
@@ -232,6 +234,7 @@ function renderDettaglio() {
         <tbody id="sq-contratti">${righe.map(rigaContrattoHtml).join('')}</tbody>
       </table></div>
       <p id="sq-contratti-vuoto" style="font-size:12px;color:var(--gray-500);margin:6px 0 0;${righe.length ? 'display:none;' : ''}">Spunta i contratti nell'elenco sopra: compaiono qui con le date da completare.</p>
+      </div>
 
       <label style="display:block;font-size:13px;font-weight:600;margin-top:16px;">Note
         <textarea id="sq-note" class="form-input" rows="2" style="display:block;margin-top:4px;width:100%;">${esc(s.note || '')}</textarea>

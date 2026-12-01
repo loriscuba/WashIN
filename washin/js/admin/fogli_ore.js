@@ -6,6 +6,7 @@ import { fileToCanvases, leggiPagina, ritaglio } from './fogli_ore_lettura.js'
 import { RIGHE, GIORNI, codiceFoglio, getLayout } from './fogli_ore_layout.js'
 import { righePerOperatori, righePerSquadre, contrattiSquadreSettimana } from './fogli_ore_righe.js'
 import { pianificatiSettimana } from './agenda_squadre.js'
+import { getAssociazione } from './associazione.js'
 import { ribaltaSuInterventi } from './fogli_ore_interventi.js'
 import { ripartisciStimate } from './fogli_ore_stimate.js'
 
@@ -60,11 +61,11 @@ function render() {
           <span id="fo-settimana-label" style="font-size:13px;color:var(--gray-500);padding-bottom:8px;"></span>
         </div>
         <div id="fo-modo" style="display:flex;gap:6px 16px;flex-wrap:wrap;margin-top:14px;font-size:13px;">
-          <label style="display:flex;gap:6px;align-items:center;font-weight:400;"><input type="radio" name="fo-modo" value="operatrici" checked> Per operatrice</label>
-          <label style="display:flex;gap:6px;align-items:center;font-weight:400;"><input type="radio" name="fo-modo" value="squadra"> Squadra: foglio unico</label>
-          <label style="display:flex;gap:6px;align-items:center;font-weight:400;"><input type="radio" name="fo-modo" value="componenti"> Squadra: un foglio per componente</label>
+          <label class="nascondi-giro nascondi-squadra" style="display:flex;gap:6px;align-items:center;font-weight:400;"><input type="radio" name="fo-modo" value="operatrici" checked> Per operatrice</label>
+          <label class="nascondi-operatrice" style="display:flex;gap:6px;align-items:center;font-weight:400;"><input type="radio" name="fo-modo" value="squadra"> Squadra: foglio unico</label>
+          <label class="nascondi-operatrice" style="display:flex;gap:6px;align-items:center;font-weight:400;"><input type="radio" name="fo-modo" value="componenti"> Squadra: un foglio per componente</label>
         </div>
-        <label style="display:flex;gap:6px;align-items:center;font-size:13px;font-weight:400;margin-top:8px;">
+        <label class="nascondi-operatrice" style="display:flex;gap:6px;align-items:center;font-size:13px;font-weight:400;margin-top:8px;">
           <input type="checkbox" id="fo-pianificati"> Evidenzia in grigio i giorni pianificati in Agenda squadre
         </label>
         <p id="fo-modo-nota" style="font-size:12px;color:var(--gray-500);margin:10px 0 8px;"></p>
@@ -174,7 +175,34 @@ function settimanaLabel(lun) {
 
 let _operatori = []
 let _squadre = []
+let _assoc = 'tutti'
 const modoStampa = () => document.querySelector('#fo-modo input:checked')?.value || 'operatrici'
+// Modi di stampa ammessi dall'associazione dei contratti (Configurazioni → Personalizzazioni)
+const MODI_AMMESSI = {
+  tutti: ['operatrici', 'squadra', 'componenti'],
+  giro: ['squadra', 'componenti'],
+  squadra: ['squadra', 'componenti'],
+  operatrice: ['operatrici'],
+}
+async function allineaModo() {
+  const ammessi = MODI_AMMESSI[await getAssociazione()]
+  if (ammessi.includes(modoStampa())) return
+  const r = document.querySelector(`#fo-modo input[value="${ammessi[0]}"]`)
+  if (r) r.checked = true
+}
+const NOTE_ASSOC = {
+  giro: {
+    squadra: 'Un solo foglio per squadra con i contratti dei suoi giri che passano nella settimana (su ogni riga il giro e i giorni): lo compila il capo squadra. All\'import ogni X vale il tempo previsto per ciascun componente presente (2 persone × 45\' = 45\' a testa); le assenze si indicano nella revisione.',
+    componenti: 'Un foglio per ogni componente della squadra con i contratti dei giri della squadra nella settimana: ognuno segna solo quello che ha fatto.',
+  },
+  squadra: {
+    squadra: 'Un solo foglio per squadra con i contratti assegnati alla squadra in quella settimana (sezione Squadre): lo compila il capo squadra. All\'import ogni X vale il tempo previsto per ciascun componente presente (2 persone × 45\' = 45\' a testa); le assenze si indicano nella revisione.',
+    componenti: 'Un foglio per ogni componente della squadra con i contratti assegnati alla squadra in quella settimana: ognuno segna solo quello che ha fatto.',
+  },
+  operatrice: {
+    operatrici: 'Ogni operatrice riceve le righe dei contratti attivi in cui è flaggata come operatore (una riga per servizio). Oltre 15 righe si passa a un secondo foglio.',
+  },
+}
 const NOTE_MODO = {
   operatrici: 'Ogni operatrice riceve le righe dei contratti attivi in cui è flaggata come operatore (una riga per servizio). I contratti dei giri che passano in quella settimana vanno sul foglio della squadra. Oltre 15 righe si passa a un secondo foglio.',
   squadra: 'Un solo foglio per squadra con i contratti dei suoi giri che passano nella settimana (su ogni riga il giro e i giorni): lo compila il capo squadra. All\'import ogni X vale il tempo previsto per ciascun componente presente (2 persone × 45\' = 45\' a testa); le assenze si indicano nella revisione.',
@@ -184,14 +212,17 @@ const NOTE_MODO = {
 async function caricaStampa() {
   const lun = document.getElementById('fo-settimana').value
   document.getElementById('fo-settimana-label').textContent = lun ? settimanaLabel(lun) : ''
+  const assoc = await getAssociazione()
+  await allineaModo()
   const modo = modoStampa()
-  document.getElementById('fo-modo-nota').textContent = NOTE_MODO[modo]
+  document.getElementById('fo-modo-nota').textContent = NOTE_ASSOC[assoc]?.[modo] || NOTE_MODO[modo]
   if (modo === 'operatrici') await caricaOperatrici(lun)
   else await caricaSquadre(lun)
   await caricaGenerati()
 }
 
 async function caricaSquadre(lun) {
+  _assoc = await getAssociazione()
   const box = document.getElementById('fo-operatori')
   box.innerHTML = '<span style="color:var(--gray-500);font-size:13px;">Caricamento…</span>'
   document.getElementById('fo-operatori-nota').textContent = ''
@@ -209,7 +240,7 @@ async function caricaSquadre(lun) {
     }))
     box.innerHTML = _squadre.length ? _squadre.map(sq => {
       const off = !sq.componenti.length || (modoStampa() === 'squadra' && !sq.contratti)
-      const perche = !sq.componenti.length ? 'nessun componente' : !sq.contratti ? 'nessun giro in questa settimana' : ''
+      const perche = !sq.componenti.length ? 'nessun componente' : !sq.contratti ? (_assoc === 'squadra' ? 'nessun contratto assegnato in questa settimana' : 'nessun giro in questa settimana') : ''
       return `
         <label style="display:flex;gap:8px;align-items:center;font-size:13px;padding:6px 8px;border:1px solid var(--gray-200);border-radius:8px;cursor:${off ? 'default' : 'pointer'};${off ? 'opacity:.55;' : ''}">
           <input type="checkbox" value="${sq.id}" ${off ? 'disabled' : ''}>
@@ -410,7 +441,10 @@ async function generaFogli() {
       }
     } else {
       const perSq = await righePerSquadre(ids, lun)
-      const perOp = await righePerOperatori(squadre.flatMap(sq => sq.componenti.map(c => c.id)), lun)
+      // le righe personali (operatrici fisse del contratto) solo se l'associazione le prevede
+      const perOp = (await getAssociazione()) === 'tutti'
+        ? await righePerOperatori(squadre.flatMap(sq => sq.componenti.map(c => c.id)), lun)
+        : new Map()
       for (const sq of squadre) {
         const delSq = perSq.get(sq.id) || []
         const contrSq = new Set(delSq.map(r => r.contratto_id))
@@ -945,4 +979,6 @@ async function caricaRiepilogo() {
 
 export function initFogliOre() {
   render()
+  // cambio dell'impostazione mentre la pagina è aperta: riallinea il modo e ricarica
+  document.addEventListener('washin:associazione', () => { if (document.getElementById('fo-modo')) caricaStampa() })
 }

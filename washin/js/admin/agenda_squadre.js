@@ -6,7 +6,8 @@
 // Col + si aggiunge anche un lavoro straordinario, pure su contratti fuori dal giro della squadra.
 import supabase from '../supabase.js'
 import { showToast } from './clienti.js'
-import { serviziUnici } from './fogli_ore_righe.js'
+import { serviziUnici, assegnazioniDaRighe } from './fogli_ore_righe.js'
+import { getAssociazione } from './associazione.js'
 import { caricaGiri, giroGiorni, volteRigaGiro } from './giri_calendario.js'
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -27,6 +28,7 @@ let _assegn = []        // squadre_contratti che toccano la settimana, con contr
 let _interventi = []    // interventi della settimana con squadra
 let _giri = []          // giri attivi con contratti (vuoto se manca la v52)
 let _drag = null
+let _assoc = 'tutti'     // impostazioni.associazione_contratti: con 'squadra' l'agenda nasce da squadre_contratti
 let _tutti = null       // contratti attivi (per gli straordinari), caricati al primo uso
 let _vista = 'elenco'   // 'elenco' (compatta, per 50+ interventi) o 'griglia' (squadre × giorni)
 let _filtro = ''        // ricerca per nome contratto nella vista elenco
@@ -88,8 +90,44 @@ function pianoGiri() {
   return nuovi
 }
 
-// Agenda della settimana: solo dai giri. I contratti in nessun giro si aggiungono a mano col +.
-const piano = () => pianoGiri()
+// Associazione "squadra" (niente giri): un intervento per contratto assegnato alla squadra nella
+// settimana, tante volte quante dice la frequenza del contratto, tutti "senza giorno" come per i giri.
+// I servizi giornalieri contano i giorni lun-ven in cui la squadra ha il contratto.
+function pianoSquadre() {
+  const nuovi = []
+  const conta = new Map()
+  const piu = k => conta.set(k, (conta.get(k) || 0) + 1)
+  for (const iv of _interventi) {
+    if (iv.tipo_pulizia === 'straordinaria' || iv.stato === 'annullato') continue
+    piu(`${iv.contratto_id}|${iv.servizio_id || ''}`)
+    piu(`${iv.contratto_id}|*`)
+  }
+  for (const a of assegnazioniDaRighe(_assegn, _lun)) {
+    const sq = _squadre.find(s => s.id === a.squadra_id)
+    if (!sq) continue
+    const k0 = a.contratto
+    const feriali = a.giorni.filter(d => d < 5)
+    const giro = { attivo: true, cadenza: 'settimana', ogni_settimane: 1, giorni: (feriali.length ? feriali : a.giorni).map(d => d + 1) }
+    const servizi = serviziUnici(k0.contratti_servizi)
+    const servizio = servizi.length === 1 ? servizi[0].id : null
+    const volte = volteRigaGiro(servizi, servizio, giro, _lun)
+    const chiave = servizio ? `${k0.id}|${servizio}` : `${k0.id}|*`
+    for (let i = conta.get(chiave) || 0; i < volte; i++) {
+      piu(`${k0.id}|${servizio || ''}`)
+      piu(`${k0.id}|*`)
+      nuovi.push({
+        contratto_id: k0.id, servizio_id: servizio, squadra_id: sq.id,
+        data_pianificata: addDaysIso(_lun, a.giorni[0]), senza_giorno: true, stato: 'pianificato', tipo_pulizia: 'ordinaria',
+        operatore_id: sq.componenti[0]?.id || null, operatore2_id: sq.componenti[1]?.id || null,
+      })
+    }
+  }
+  return nuovi
+}
+
+// Agenda della settimana: dai giri (o, con l'associazione "squadra", dai contratti assegnati alle
+// squadre). Gli altri contratti si aggiungono a mano col +.
+const piano = () => _assoc === 'squadra' ? pianoSquadre() : pianoGiri()
 
 // ── Dati ────────────────────────────────────────────────────────────────────
 async function carica() {
@@ -100,8 +138,10 @@ async function carica() {
   const f = d => new Date(d + 'T12:00:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'short' })
   document.getElementById('ag-label').textContent = `dal ${f(_lun)} al ${f(dom)}`
   box.innerHTML = '<p style="color:var(--gray-500);font-size:13px;">Caricamento…</p>'
+  _assoc = await getAssociazione()
   const giri = await caricaGiri()
-  _giri = giri || []
+  // con l'associazione "squadra" i giri non contano (restano salvati ma nascosti)
+  _giri = _assoc === 'squadra' ? [] : (giri || [])
   const [sq, as, iv] = await Promise.all([
     supabase.from('squadre').select('id, nome, colore, attiva, capo_squadra_id, squadre_operatori(operatore_id, profili(nome, cognome))').eq('attiva', true).order('nome'),
     supabase.from('squadre_contratti')
@@ -354,8 +394,13 @@ async function sposta(ivId, squadraId, giorno) {
 
 async function generaSettimana(btn) {
   const nuovi = piano()
-  if (!nuovi.length) { showToast(_giri.some(g => g.attivo && giroGiorni(g, _lun).length) ? 'Niente da aggiungere: i giri della settimana sono già in agenda' : 'Nessun giro passa in questa settimana', 'success'); return }
-  if (!confirm(`Creo ${nuovi.length} interventi per la settimana dai giri? Quelli già in agenda restano.`)) return
+  if (_assoc === 'squadra') {
+    if (!nuovi.length) { showToast(_assegn.length ? 'Niente da aggiungere: i contratti delle squadre sono già in agenda' : 'Nessun contratto assegnato alle squadre in questa settimana', 'success'); return }
+    if (!confirm(`Creo ${nuovi.length} interventi per la settimana dai contratti assegnati alle squadre? Quelli già in agenda restano.`)) return
+  } else {
+    if (!nuovi.length) { showToast(_giri.some(g => g.attivo && giroGiorni(g, _lun).length) ? 'Niente da aggiungere: i giri della settimana sono già in agenda' : 'Nessun giro passa in questa settimana', 'success'); return }
+    if (!confirm(`Creo ${nuovi.length} interventi per la settimana dai giri? Quelli già in agenda restano.`)) return
+  }
   btn.disabled = true
   const { error } = await supabase.from('interventi').insert(nuovi)
   btn.disabled = false
@@ -429,14 +474,15 @@ export function initAgendaSquadre({ apriIntervento } = {}) {
     </div>
     <div class="card">
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-        <button class="btn btn-primary btn-sm" id="ag-genera">Genera settimana dai giri</button>
+        <button class="btn btn-primary btn-sm" id="ag-genera"><span class="nascondi-squadra">Genera settimana dai giri</span><span class="solo-squadra">Genera settimana</span></button>
         <button class="btn btn-secondary btn-sm" id="ag-svuota">Togli i pianificati della settimana</button>
         <span style="flex:1;"></span>
         <input type="search" id="ag-cerca" class="form-input" placeholder="Cerca contratto…" style="max-width:200px;font-size:12px;padding:4px 8px;">
         <button class="btn btn-sm" data-vista="elenco" title="Elenco compatto per squadra">Elenco</button>
         <button class="btn btn-sm" data-vista="griglia" title="Squadre × giorni">Griglia</button>
       </div>
-      <p style="font-size:12px;color:var(--gray-500);margin:0 0 10px;">"Genera settimana" crea l'agenda della settimana <strong>solo dai giri</strong> (sezione Giri): per ogni giro che passa nella settimana, un intervento per contratto (o due, se il contratto prevede 2 volte a settimana), tutti <strong>senza giorno</strong>, con la squadra del giro (o quella che la copre temporaneamente). Rigenerare non duplica quelli già in agenda. Contratti fuori giro, servizi a richiesta e lavori straordinari si aggiungono a mano con il +.</p>
+      <p class="solo-squadra" style="font-size:12px;color:var(--gray-500);margin:0 0 10px;">"Genera settimana" crea l'agenda della settimana dai <strong>contratti assegnati alle squadre</strong> (sezione Squadre): un intervento per contratto (o due, se il contratto prevede 2 volte a settimana), tutti <strong>senza giorno</strong>, con la squadra che ha il contratto in quella settimana (una copertura temporanea prevale). Rigenerare non duplica quelli già in agenda. Servizi a richiesta e lavori straordinari si aggiungono a mano con il +.</p>
+      <p class="nascondi-squadra" style="font-size:12px;color:var(--gray-500);margin:0 0 10px;">"Genera settimana" crea l'agenda della settimana <strong>solo dai giri</strong> (sezione Giri): per ogni giro che passa nella settimana, un intervento per contratto (o due, se il contratto prevede 2 volte a settimana), tutti <strong>senza giorno</strong>, con la squadra del giro (o quella che la copre temporaneamente). Rigenerare non duplica quelli già in agenda. Contratti fuori giro, servizi a richiesta e lavori straordinari si aggiungono a mano con il +.</p>
       <div id="ag-griglia"></div>
     </div>`
   _lun = lunediDi(new Date())
@@ -510,6 +556,7 @@ export function initAgendaSquadre({ apriIntervento } = {}) {
 
   document.querySelectorAll('a[data-target="agenda-squadre"], [data-sheet-target="agenda-squadre"]').forEach(a =>
     a.addEventListener('click', () => carica()))
+  document.addEventListener('washin:associazione', () => carica())
   carica()
 }
 

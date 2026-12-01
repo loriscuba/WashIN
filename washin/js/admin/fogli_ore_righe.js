@@ -7,6 +7,7 @@
 // compare su entrambi i fogli con l'indicazione dei giorni.
 import supabase from '../supabase.js'
 import { caricaGiri, passaggiSettimana, GIORNI_GIRO } from './giri_calendario.js'
+import { getAssociazione } from './associazione.js'
 
 const PERIODO = { settimana: 'settimana', mese: 'mese', anno: 'anno', giorno: 'giorno', a_richiesta: 'a richiesta' }
 const CONTRATTO = 'id, numero_contratto, stato, clienti(nome_breve, ragione_sociale), contratti_servizi(id, ordine, descrizione, minuti_intervento, interventi_numero, interventi_periodo)'
@@ -64,13 +65,49 @@ async function passaggiDellaSettimana(lun) {
     .filter(p => p.riga.contratti && (!p.riga.contratti.stato || p.riga.contratti.stato === 'attivo'))
 }
 
+// Associazione "squadra" (impostazioni.associazione_contratti): niente giri, i contratti sono
+// assegnati direttamente alle squadre (squadre_contratti). Per ogni giorno lun-sab conta chi
+// li ha in quel giorno: un'assegnazione temporanea (con data "al") prevale su quelle fisse.
+// Ritorna [{ squadra_id, contratto, giorni: [0 = lunedì … 5 = sabato] }] (null se manca la v48)
+async function assegnazioniSettimana(lun) {
+  const dom = addDaysIso(lun, 6)
+  const { data, error } = await supabase.from('squadre_contratti')
+    .select(`squadra_id, contratto_id, dal, al, contratti(${CONTRATTO})`)
+    .lte('dal', dom).or(`al.is.null,al.gte.${lun}`)
+  if (error) { console.warn('squadre_contratti non disponibile', error.message); return null }
+  return assegnazioniDaRighe(data, lun)
+}
+
+// Parte pura di assegnazioniSettimana (usata anche da Agenda squadre): righe squadre_contratti con contratti(...)
+export function assegnazioniDaRighe(righe, lun) {
+  const valide = (righe || []).filter(a => a.contratti && (!a.contratti.stato || a.contratti.stato === 'attivo'))
+  const out = new Map()
+  for (let d = 0; d < 6; d++) {
+    const iso = addDaysIso(lun, d)
+    const perK = new Map()
+    for (const a of valide.filter(a => a.dal <= iso && (!a.al || a.al >= iso)))
+      perK.set(a.contratto_id, [...(perK.get(a.contratto_id) || []), a])
+    for (const lista of perK.values()) {
+      const temp = lista.filter(a => a.al)
+      for (const a of temp.length ? temp : lista) {
+        const k = `${a.squadra_id}|${a.contratto_id}`
+        if (!out.has(k)) out.set(k, { squadra_id: a.squadra_id, contratto: a.contratti, giorni: [] })
+        out.get(k).giorni.push(d)
+      }
+    }
+  }
+  return [...out.values()]
+}
+
 const giorniTesto = gg => [...new Set(gg)].sort((a, b) => a - b).map(d => GIORNI_GIRO[d].toLowerCase()).join(', ')
 
 // Righe personali di ogni operatrice: contratti flaggati, tolti quelli coperti da una squadra
+// (con l'associazione "operatrice" i giri non contano: restano tutti i contratti flaggati)
 export async function righePerOperatori(ids, lun) {
+  const soloOperatrici = (await getAssociazione()) === 'operatrice'
   const [{ data, error }, pass] = await Promise.all([
     supabase.from('contratti_operatori').select(`operatore_id, contratti(${CONTRATTO})`).in('operatore_id', ids),
-    passaggiDellaSettimana(lun),
+    soloOperatrici ? Promise.resolve([]) : passaggiDellaSettimana(lun),
   ])
   if (error) throw error
   // i contratti dei giri che passano in settimana vanno sul foglio della squadra
@@ -87,6 +124,7 @@ export async function righePerOperatori(ids, lun) {
 // Righe dei giri di ogni squadra nella settimana: una riga per servizio del contratto
 // (solo quello scelto nel giro, se indicato), con il giro e i giorni in cui passa
 export async function righePerSquadre(ids, lun) {
+  if ((await getAssociazione()) === 'squadra') return righeAssegnazioni(ids, lun)
   const pass = await passaggiDellaSettimana(lun)
   if (pass === null) throw new Error('Tabelle squadre o giri mancanti: applica le migrazioni v48 e v52')
   const per = new Map(ids.map(id => [id, []]))
@@ -113,8 +151,29 @@ export async function righePerSquadre(ids, lun) {
   return per
 }
 
-// Numero di contratti dei giri per squadra nella settimana (per l'elenco in Stampa)
+// Associazione "squadra": righe dei contratti assegnati alla squadra nella settimana; se la
+// squadra li ha solo alcuni giorni (es. copertura ferie) la riga lo dice
+async function righeAssegnazioni(ids, lun) {
+  const ass = await assegnazioniSettimana(lun)
+  if (ass === null) throw new Error('Tabelle squadre mancanti: applica la migrazione v48')
+  const per = new Map(ids.map(id => [id, []]))
+  for (const a of ass) {
+    if (!per.has(a.squadra_id)) continue
+    per.get(a.squadra_id).push(...righeContratto(a.contratto, a.giorni.length < 6 ? `solo ${giorniTesto(a.giorni)}` : ''))
+  }
+  for (const list of per.values()) ordina(list)
+  return per
+}
+
+// Numero di contratti (dei giri, o assegnati con l'associazione "squadra") per squadra nella settimana (per l'elenco in Stampa)
 export async function contrattiSquadreSettimana(lun) {
+  if ((await getAssociazione()) === 'squadra') {
+    const ass = await assegnazioniSettimana(lun)
+    if (ass === null) return null
+    const n = new Map()
+    for (const a of ass) n.set(a.squadra_id, (n.get(a.squadra_id) || new Set()).add(a.contratto.id))
+    return new Map([...n].map(([k, s]) => [k, s.size]))
+  }
   const pass = await passaggiDellaSettimana(lun)
   if (pass === null) return null
   const n = new Map()
