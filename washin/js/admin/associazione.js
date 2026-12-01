@@ -1,7 +1,9 @@
 // A cosa è associato un contratto (impostazioni.associazione_contratti):
 //   'tutti'      operatrici fisse + giri + squadre, come finora (predefinito)
 //   'giro'       il contratto sta in un giro della squadra (le coperture temporanee restano)
-//   'squadra'    il contratto è assegnato direttamente a una squadra (squadre_contratti), senza giri
+//   'squadra'    il contratto è assegnato direttamente a una squadra (squadre_contratti); la sezione
+//                Giri resta visibile e un nuovo giro si riempie con i contratti della squadra,
+//                ma agenda e fogli ore partono ancora da squadre_contratti
 //   'operatrice' il contratto ha le sue operatrici fisse (contratti_operatori), senza squadre né giri
 // I dati degli altri livelli NON vengono cancellati: i campi si nascondono con le classi
 // .nascondi-giro / .nascondi-squadra / .nascondi-operatrice (CSS su body[data-assoc]) e la
