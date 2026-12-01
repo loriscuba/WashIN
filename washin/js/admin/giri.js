@@ -3,6 +3,7 @@
 import supabase from '../supabase.js'
 import { showToast } from './clienti.js'
 import { serviziUnici } from './fogli_ore_righe.js'
+import { getAssociazione } from './associazione.js'
 import { caricaGiri, descriviGiro, prossimiPassaggi, GIORNI_GIRO, SETTIMANE_MESE } from './giri_calendario.js'
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
@@ -14,6 +15,28 @@ let _giri = []
 let _squadre = []
 let _contratti = []    // con servizi
 let _sel = null        // id giro aperto ('new' = nuovo)
+let _assegn = []       // squadre_contratti (squadra_id, contratto_id, dal, al)
+let _toccati = { giorni: false, contratti: false } // l'utente ha cambiato a mano giorni/contratti del giro aperto
+
+// Precompilazione di un giro dalla squadra:
+//   nome   "Giro di <squadra> dal <gg/mm/aaaa>" (solo se vuoto o ancora nel formato automatico)
+//   giorni lun-ven se l'intervallo dal–al li comprende tutti (senza "al" = sempre), altrimenti
+//          i soli giorni feriali che cadono nell'intervallo
+//   contratti quelli assegnati alla squadra in modo fisso (squadre_contratti senza "al") e già
+//          iniziati entro la fine del giro; le coperture temporanee (con "al") non entrano
+const fmtData = iso => iso ? iso.split('-').reverse().join('/') : ''
+const RE_NOME_AUTO = /^Giro di .+ dal \d{2}\/\d{2}\/\d{4}$/
+const nomeAuto = (squadra, dal) => squadra ? `Giro di ${squadra.nome} dal ${fmtData(dal)}` : ''
+function giorniIntervallo(dal, al) {
+  if (!dal || !al) return [1, 2, 3, 4, 5]
+  const out = new Set()
+  const d = new Date(dal + 'T12:00:00'), fine = new Date(al + 'T12:00:00')
+  for (let i = 0; d <= fine && i < 7; i++, d.setDate(d.getDate() + 1)) if (d.getDay() >= 1 && d.getDay() <= 5) out.add(d.getDay())
+  return [...out].sort()
+}
+const contrattiSquadra = (squadraId, al) => [...new Set(_assegn
+  .filter(a => squadraId && a.squadra_id === squadraId && !a.al && (!a.dal || !al || a.dal <= al))
+  .map(a => a.contratto_id))]
 
 const nomeK = k => `${k.clienti?.nome_breve || k.clienti?.ragione_sociale || '—'}${k.numero_contratto ? ' (' + k.numero_contratto + ')' : ''}`
 function etichettaServizio(s) {
@@ -39,7 +62,9 @@ function render() {
     <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;">
       <div>
         <h1>Giri</h1>
-        <p style="color:var(--gray-500);margin-top:8px;">Ogni giro è di una squadra, si ripete ogni settimana o in certe settimane del mese e raccoglie i contratti da fare. "Genera settimana" in Agenda squadre crea gli interventi dai giri.</p>
+        <p style="color:var(--gray-500);margin-top:8px;">Ogni giro è di una squadra, si ripete ogni settimana o in certe settimane del mese e raccoglie i contratti da fare. Scegliendo la squadra il giro si precompila con nome, giorni e contratti assegnati alla squadra.
+          <span class="nascondi-squadra">"Genera settimana" in Agenda squadre crea gli interventi dai giri.</span>
+          <span class="solo-squadra">Con i contratti associati alla squadra, "Genera settimana" in Agenda squadre parte ancora dai contratti assegnati alle squadre.</span></p>
       </div>
       <button class="btn btn-primary" id="gi-nuovo">+ Nuovo giro</button>
     </div>
@@ -63,11 +88,15 @@ function render() {
 }
 
 async function carica() {
-  const [giri, sq, ct] = await Promise.all([
+  const [giri, sq, ct, asg] = await Promise.all([
     caricaGiri('id'),
     supabase.from('squadre').select('id, nome, colore, attiva').order('nome'),
     supabase.from('contratti').select('id, numero_contratto, stato, clienti(nome_breve, ragione_sociale, indirizzo, citta), contratti_servizi(id, ordine, descrizione, minuti_intervento, interventi_numero, interventi_periodo)'),
+    supabase.from('squadre_contratti').select('squadra_id, contratto_id, dal, al'),
+    getAssociazione(),
   ])
+  if (asg.error) console.warn('squadre_contratti non disponibile', asg.error.message)
+  _assegn = asg.data || []
   if (giri === null) {
     document.getElementById('gi-lista').innerHTML = '<p style="color:#b91c1c;font-size:13px;">Tabelle giri mancanti: applica la migrazione v52.</p>'
     return
@@ -136,9 +165,14 @@ function renderDettaglio() {
     box.innerHTML = '<div class="card"><p style="font-size:13px;color:var(--gray-500);margin:0;">Seleziona un giro a sinistra o creane uno nuovo.</p></div>'
     return
   }
-  const g = _sel === 'new'
-    ? { nome: '', squadra_id: _squadre.find(s => s.attiva)?.id || null, cadenza: 'settimana', giorni: [], ogni_settimane: 1, settimane_mese: [], dal: oggiIso(), al: null, attivo: true, giri_contratti: [] }
-    : _giri.find(x => x.id === _sel)
+  let g
+  if (_sel === 'new') {
+    const sq = _squadre.find(s => s.attiva) || null
+    const dal = oggiIso()
+    g = { nome: nomeAuto(sq, dal), squadra_id: sq?.id || null, cadenza: 'settimana', giorni: giorniIntervallo(dal, null), ogni_settimane: 1, settimane_mese: [], dal, al: null, attivo: true,
+      giri_contratti: contrattiSquadra(sq?.id, null).map(contratto_id => ({ contratto_id })) }
+  } else g = _giri.find(x => x.id === _sel)
+  _toccati = { giorni: false, contratti: false }
   if (!g) { _sel = null; renderDettaglio(); return }
   const righe = g.giri_contratti || []
   const nelGiro = new Set(righe.map(r => r.contratto_id))
@@ -186,8 +220,11 @@ function renderDettaglio() {
       <div id="gi-prossimi" style="font-size:12px;color:var(--gray-500);margin-top:8px;"></div>
 
       <h3 style="font-size:14px;margin:18px 0 6px;">Contratti del giro</h3>
-      <p style="font-size:12px;color:var(--gray-500);margin:0 0 8px;">A ogni passaggio del giro viene creato un intervento per ogni riga. Scegli il servizio se il giro fa solo una parte del contratto (es. solo vetri).</p>
-      <input type="search" id="gi-cerca" class="form-input" placeholder="Cerca contratto (nome, numero, indirizzo)…" style="max-width:320px;margin-bottom:8px;">
+      <p style="font-size:12px;color:var(--gray-500);margin:0 0 8px;">A ogni passaggio del giro viene creato un intervento per ogni riga. Scegli il servizio se il giro fa solo una parte del contratto (es. solo vetri). I contratti assegnati alla squadra (sezione Squadre, senza data "al") entrano da soli nel nuovo giro.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+        <input type="search" id="gi-cerca" class="form-input" placeholder="Cerca contratto (nome, numero, indirizzo)…" style="max-width:320px;">
+        <button type="button" class="btn btn-secondary btn-sm" id="gi-importa" title="Aggiunge i contratti assegnati alla squadra che non sono ancora nel giro">Importa contratti della squadra</button>
+      </div>
       <div id="gi-lista-contratti" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:4px 12px;max-height:220px;overflow-y:auto;padding:8px 10px;border:1.5px solid var(--gray-300);border-radius:8px;">
         ${lista.map(k => `
           <label data-cerca="${esc(k.cerca)}" style="display:flex;align-items:flex-start;gap:6px;font-size:13px;font-weight:400;" title="${esc(k.indirizzo)}">
@@ -218,7 +255,39 @@ function renderDettaglio() {
     const p = prossimiPassaggi(f, f.dal > oggiIso() ? f.dal : oggiIso())
     document.getElementById('gi-prossimi').textContent = p.length ? `Prossimi passaggi: ${p.map(fmtGiorno).join(', ')}` : 'Nessun passaggio: scegli giorni (e settimane del mese).'
   }
+  const nuovo = _sel === 'new'
+  const metti = (ids, sostituisci) => {
+    const tb = document.getElementById('gi-righe')
+    const presenti = new Set([...tb.querySelectorAll('tr')].map(t => t.dataset.contratto))
+    if (sostituisci) for (const tr of [...tb.querySelectorAll('tr')]) if (!ids.includes(tr.dataset.contratto)) {
+      tr.remove()
+      const cb = box.querySelector(`#gi-lista-contratti [data-contratto="${tr.dataset.contratto}"]`)
+      if (cb) cb.checked = false
+    }
+    let n = 0
+    for (const id of ids) {
+      const cb = box.querySelector(`#gi-lista-contratti [data-contratto="${id}"]`)
+      if (cb) cb.checked = true
+      if (!presenti.has(id)) { tb.insertAdjacentHTML('beforeend', rigaHtml({ contratto_id: id })); n++ }
+    }
+    return n
+  }
+  // Squadra o date cambiate: aggiorna nome, giorni e (giro nuovo) contratti, se non toccati a mano
+  const precompila = () => {
+    const sqId = document.getElementById('gi-squadra').value || null
+    const dal = document.getElementById('gi-dal').value || oggiIso()
+    const al = document.getElementById('gi-al').value || null
+    const nome = document.getElementById('gi-nome')
+    if (!nome.value.trim() || RE_NOME_AUTO.test(nome.value.trim())) nome.value = nomeAuto(_squadre.find(s => s.id === sqId), dal)
+    if (!_toccati.giorni) {
+      const gg = giorniIntervallo(dal, al)
+      box.querySelectorAll('[data-giorno]').forEach(c => { c.checked = gg.includes(Number(c.dataset.giorno)) })
+    }
+    if (nuovo && !_toccati.contratti) metti(contrattiSquadra(sqId, al), true)
+  }
   box.firstElementChild.addEventListener('change', e => {
+    if (e.target.dataset.giorno) _toccati.giorni = true
+    if (['gi-squadra', 'gi-dal', 'gi-al'].includes(e.target.id)) precompila()
     if (e.target.name === 'gi-cadenza') {
       const m = e.target.value === 'mese'
       document.getElementById('gi-sett').style.display = m ? 'none' : ''
@@ -236,6 +305,7 @@ function renderDettaglio() {
   document.getElementById('gi-lista-contratti').addEventListener('change', e => {
     const cb = e.target.closest('[data-contratto]')
     if (!cb) return
+    _toccati.contratti = true
     const id = cb.dataset.contratto
     const tr = [...tbody.querySelectorAll('tr')].filter(t => t.dataset.contratto === id)
     if (cb.checked) { if (!tr.length) tbody.insertAdjacentHTML('beforeend', rigaHtml({ contratto_id: id })) }
@@ -248,6 +318,7 @@ function renderDettaglio() {
     if (az === 'su' && tr.previousElementSibling) tr.parentNode.insertBefore(tr, tr.previousElementSibling)
     if (az === 'giu' && tr.nextElementSibling) tr.parentNode.insertBefore(tr.nextElementSibling, tr)
     if (az === 'togli') {
+      _toccati.contratti = true
       const id = tr.dataset.contratto
       tr.remove()
       if (![...tbody.querySelectorAll('tr')].some(t => t.dataset.contratto === id)) {
@@ -255,6 +326,14 @@ function renderDettaglio() {
         if (cb) cb.checked = false
       }
     }
+  })
+  document.getElementById('gi-importa').addEventListener('click', () => {
+    const sqId = document.getElementById('gi-squadra').value || null
+    if (!sqId) { showToast('Scegli prima la squadra', 'error'); return }
+    const ids = contrattiSquadra(sqId, document.getElementById('gi-al').value || null)
+    if (!ids.length) { showToast('La squadra non ha contratti assegnati (sezione Squadre)', 'error'); return }
+    const n = metti(ids, false)
+    showToast(n ? `Aggiunt${n === 1 ? 'o 1 contratto' : `i ${n} contratti`} della squadra` : 'I contratti della squadra sono già tutti nel giro', 'success')
   })
   document.getElementById('gi-annulla').addEventListener('click', () => { if (_sel === 'new') _sel = null; renderLista(); renderDettaglio() })
   document.getElementById('gi-salva').addEventListener('click', e => salva(g, e.currentTarget))
